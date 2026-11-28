@@ -18,6 +18,14 @@ public class ReservaController {
         this.inventarioService = inventarioService;
     }
 
+    @PostMapping("/dispensaciones")
+    public ResponseEntity<Void> dispensar(
+        @RequestBody SolicitudReserva solicitud
+    ) {
+        inventarioService.dispensarReceta(solicitud);
+        return ResponseEntity.noContent().build();
+    }
+
     @PostMapping("/reservas")
     public ResponseEntity<Void> reservar(
         @RequestBody SolicitudReserva solicitud

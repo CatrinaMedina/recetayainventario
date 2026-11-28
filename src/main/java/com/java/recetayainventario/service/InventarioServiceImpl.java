@@ -268,6 +268,49 @@ public class InventarioServiceImpl implements InventarioService {
         }
     }
 
+    @Override
+    @Transactional
+    public void dispensarReceta(SolicitudReserva solicitud) {
+
+        if (solicitud == null
+                || solicitud.recetaId() == null
+                || solicitud.sucursalId() == null
+                || solicitud.medicamentos() == null
+                || solicitud.medicamentos().isEmpty()) {
+            throw new ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                "Solicitud de dispensacion invalida");
+        }
+
+        ReservaReceta reserva = reservaRepository
+            .findByRecetaId(solicitud.recetaId())
+            .orElseThrow(() -> new ResponseStatusException(
+                HttpStatus.NOT_FOUND, "Reserva no encontrada"));
+
+        if (reserva.isDispensada()) {
+            return;
+        }
+
+        List<SolicitudStock> solicitudes = new ArrayList<>();
+
+        for (var medicamento : solicitud.medicamentos()) {
+            if (medicamento == null) {
+                throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "Medicamento invalido");
+            }
+
+            solicitudes.add(new SolicitudStock(
+                medicamento.medicamentoId(),
+                solicitud.sucursalId(),
+                medicamento.cantidad()));
+        }
+
+        dispensarLote(solicitudes);
+
+        reserva.setDispensada(true);
+        reservaRepository.save(reserva);
+    }
+
     private StockSucursal obtenerStock(SolicitudStock datos) {
 
         return repository.findByMedicamento_IdAndSucursal_Id(

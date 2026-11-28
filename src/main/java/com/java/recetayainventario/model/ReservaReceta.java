@@ -13,6 +13,9 @@ public class ReservaReceta {
     @Column(nullable = false, unique = true)
     private Long recetaId;
 
+    @Column(nullable = false, columnDefinition = "boolean default false")
+    private boolean dispensada;
+
     public ReservaReceta() {}
 
     public ReservaReceta(Long recetaId) {
@@ -21,6 +24,14 @@ public class ReservaReceta {
 
     public Long getId() {
         return id;
+    }
+
+    public boolean isDispensada() {
+        return dispensada;
+    }
+
+    public void setDispensada(boolean dispensada) {
+        this.dispensada = dispensada;
     }
 
     public Long getRecetaId() {

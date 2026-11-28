@@ -25,6 +25,8 @@ public interface InventarioService {
 
     void reservarReceta(SolicitudReserva solicitud);
 
+    void dispensarReceta(SolicitudReserva solicitud);
+
     StockSucursal dispensar(SolicitudStock datos);
 
     List<StockSucursal> dispensarLote(List<SolicitudStock> solicitudes);

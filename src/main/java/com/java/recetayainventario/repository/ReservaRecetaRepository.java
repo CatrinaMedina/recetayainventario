@@ -7,4 +7,6 @@ public interface ReservaRecetaRepository
         extends JpaRepository<ReservaReceta, Long> {
 
     boolean existsByRecetaId(Long recetaId);
+
+    java.util.Optional<ReservaReceta> findByRecetaId(Long recetaId);
 }
