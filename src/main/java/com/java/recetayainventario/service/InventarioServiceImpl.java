@@ -4,6 +4,7 @@ import com.java.recetayainventario.model.*;
 import com.java.recetayainventario.repository.*;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -17,15 +18,17 @@ public class InventarioServiceImpl implements InventarioService {
     private final StockSucursalRepository repository;
     private final MedicamentoRepository medicamentoRepository;
     private final SucursalRepository sucursalRepository;
+    private final ReservaRecetaRepository reservaRepository;
 
     public InventarioServiceImpl(
             StockSucursalRepository repository,
             MedicamentoRepository medicamentoRepository,
-            SucursalRepository sucursalRepository) {
+            SucursalRepository sucursalRepository, ReservaRecetaRepository reservaRepository) {
 
         this.repository = repository;
         this.medicamentoRepository = medicamentoRepository;
         this.sucursalRepository = sucursalRepository;
+        this.reservaRepository = reservaRepository;
     }
 
     @Override
@@ -225,6 +228,44 @@ public class InventarioServiceImpl implements InventarioService {
             stock.getCantidadDisponible() + datos.getCantidad());
 
         return repository.save(stock);
+    }
+
+    @Override
+    @Transactional
+    public void reservarReceta(SolicitudReserva solicitud) {
+
+        if (solicitud == null
+                || solicitud.recetaId() == null
+                || solicitud.recetaId() <= 0
+                || solicitud.sucursalId() == null
+                || solicitud.sucursalId() <= 0
+                || solicitud.medicamentos() == null
+                || solicitud.medicamentos().isEmpty()) {
+            throw new ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                "Solicitud de reserva invalida");
+        }
+
+        if (reservaRepository.existsByRecetaId(solicitud.recetaId())) {
+            return;
+        }
+
+        reservaRepository.saveAndFlush(
+            new ReservaReceta(solicitud.recetaId()));
+
+        for (var medicamento : solicitud.medicamentos()) {
+
+            if (medicamento == null) {
+                throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Medicamento invalido");
+            }
+
+            reservar(new SolicitudStock(
+                medicamento.medicamentoId(),
+                solicitud.sucursalId(),
+                medicamento.cantidad()));
+        }
     }
 
     private StockSucursal obtenerStock(SolicitudStock datos) {

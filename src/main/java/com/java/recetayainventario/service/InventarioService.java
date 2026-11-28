@@ -2,6 +2,7 @@ package com.java.recetayainventario.service;
 
 import com.java.recetayainventario.model.StockSucursal;
 import com.java.recetayainventario.model.SolicitudStock;
+import com.java.recetayainventario.model.SolicitudReserva;
 
 import java.util.List;
 import java.util.Optional;
@@ -21,6 +22,8 @@ public interface InventarioService {
     boolean eliminar(Long id);
 
     StockSucursal reservar(SolicitudStock datos);
+
+    void reservarReceta(SolicitudReserva solicitud);
 
     StockSucursal dispensar(SolicitudStock datos);
 

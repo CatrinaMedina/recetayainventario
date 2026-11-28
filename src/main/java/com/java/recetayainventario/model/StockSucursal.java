@@ -12,6 +12,10 @@ import jakarta.persistence.*;
 )
 public class StockSucursal {
 
+    @Version
+    @Column(nullable = false, columnDefinition = "bigint default 0")
+    private long version;
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
