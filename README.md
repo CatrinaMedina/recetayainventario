@@ -49,3 +49,11 @@ Después de confirmar la dispensación quedaron 95 disponibles y cero reservadas
 bash mvnw clean package
 docker build -t recetaya-inventario:ev3 .
 ```
+
+Verificacion AWS
+EtapaDisponibleReservado
+Inicial1000
+Reserva mediante Lambda955
+Dispensacion confirmada950
+
+Resultados obtenidos en EC2 con MySQL y Amazon SQS.
