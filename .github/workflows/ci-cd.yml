@@ -38,3 +38,154 @@ jobs:
         with:
           name: microservicio-java
           path: app.jar
+
+  deploy:
+    needs: build-test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/ev3'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency: recetaya-inventario-deploy
+
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      S3_BUCKET: ${{ vars.S3_BUCKET }}
+      EC2_INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+
+    steps:
+      - name: Descargar artefacto
+        uses: actions/download-artifact@v7
+        with:
+          name: microservicio-java
+
+      - name: Configurar credenciales AWS
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Publicar JAR en S3
+        run: |
+          aws s3 cp app.jar "s3://$S3_BUCKET/releases/$GITHUB_SHA.jar"
+
+      - name: Desplegar en Docker Swarm mediante SSM
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cat > deploy.sh <<'EOF'
+          set -euo pipefail
+
+          BUCKET="$1"
+          SHA="$2"
+          ATTEMPT="$3"
+          SERVICE="recetaya_inventario"
+          IMAGE="recetaya-inventario:${SHA}-${ATTEMPT}"
+          HEALTH="http://172.31.8.30:8083/inventario/stock"
+
+          WORKDIR=$(mktemp -d)
+          trap 'rm -rf "$WORKDIR"' EXIT
+
+          OLD_IMAGE=$(docker service inspect "$SERVICE" \
+            --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}')
+
+          docker image inspect "$OLD_IMAGE" > /dev/null
+
+          aws s3 cp \
+            "s3://$BUCKET/releases/$SHA.jar" \
+            "$WORKDIR/app.jar" \
+            --region us-east-1
+
+          printf 'FROM recetaya-inventario:ev3\nCOPY app.jar /app/app.jar\nLABEL org.opencontainers.image.revision="%s"\n' \
+            "$SHA" > "$WORKDIR/Dockerfile"
+
+          docker build --pull=false -t "$IMAGE" "$WORKDIR"
+
+          EXPECTED_ID=$(docker image inspect "$IMAGE" --format '{{.Id}}')
+
+          verify() {
+            for i in $(seq 1 30); do
+              CID=$(docker ps -q \
+                --filter "label=com.docker.swarm.service.name=$SERVICE" \
+                | head -n 1)
+
+              if [ -n "$CID" ]; then
+                ACTUAL_ID=$(docker inspect "$CID" --format '{{.Image}}')
+                HTTP=$(curl -s --max-time 5 -o /dev/null \
+                  -w '%{http_code}' "$HEALTH" || true)
+
+                if [ "$ACTUAL_ID" = "$EXPECTED_ID" ] && [ "$HTTP" = "200" ]; then
+                  echo "Nueva imagen verificada: $IMAGE"
+                  echo "HTTP 200 OK"
+                  return 0
+                fi
+              fi
+
+              sleep 3
+            done
+
+            return 1
+          }
+
+          if timeout 180 docker service update \
+            --detach=false \
+            --no-resolve-image \
+            --update-order stop-first \
+            --update-failure-action rollback \
+            --image "$IMAGE" "$SERVICE" && verify; then
+
+            docker service ls
+            echo "Despliegue exitoso: $SHA"
+
+          else
+            echo "Despliegue fallido. Recuperando imagen anterior."
+
+            timeout 180 docker service update \
+              --detach=false \
+              --no-resolve-image \
+              --image "$OLD_IMAGE" "$SERVICE"
+
+            exit 1
+          fi
+          EOF
+
+          COMMAND="bash -s -- '$S3_BUCKET' '$GITHUB_SHA' '$GITHUB_RUN_ATTEMPT' <<'REMOTE'"$'\n'"$(cat deploy.sh)"$'\nREMOTE'
+
+          PARAMETERS=$(jq -cn --arg cmd "$COMMAND" \
+            '{commands:[$cmd],executionTimeout:["900"]}')
+
+          ID=$(aws ssm send-command \
+            --instance-ids "$EC2_INSTANCE_ID" \
+            --document-name AWS-RunShellScript \
+            --parameters "$PARAMETERS" \
+            --query Command.CommandId \
+            --output text)
+
+          echo "SSM Command ID: $ID"
+
+          STATUS="Pending"
+
+          for i in $(seq 1 180); do
+            STATUS=$(aws ssm get-command-invocation \
+              --command-id "$ID" \
+              --instance-id "$EC2_INSTANCE_ID" \
+              --query Status \
+              --output text 2>/dev/null || echo Pending)
+
+            case "$STATUS" in
+              Success|Failed|Cancelled|TimedOut)
+                break
+                ;;
+            esac
+
+            sleep 5
+          done
+
+          aws ssm get-command-invocation \
+            --command-id "$ID" \
+            --instance-id "$EC2_INSTANCE_ID" \
+            --query '{Estado:Status,Salida:StandardOutputContent,Error:StandardErrorContent}' \
+            --output json
+
+          test "$STATUS" = "Success"
