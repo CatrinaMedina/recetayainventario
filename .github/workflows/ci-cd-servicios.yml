@@ -1,0 +1,64 @@
+name: CI-CD RecetaYa Servicios
+on:
+  push:
+    branches: [feature/ev3]
+    paths:
+      - '.github/workflows/ci-cd-servicios.yml'
+      - 'scripts/deploy-servicios.sh'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        servicio: [eureka, usuarios, recetas, dispensacion, apigateway]
+    steps:
+      - name: Obtener codigo fuente
+        run: git clone --depth 1 --branch feature/ev3 https://github.com/CatrinaMedina/recetaya${{ matrix.servicio }}.git source
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Compilar y probar
+        working-directory: source
+        run: |
+          export JWT_SECRET=$(openssl rand -base64 64 | tr -d '\n')
+          mvn -B clean verify
+      - name: Preparar artefacto
+        working-directory: source
+        run: |
+          mkdir -p bundle
+          cp target/recetaya${{ matrix.servicio }}-0.0.1-SNAPSHOT.jar bundle/app.jar
+          cp Dockerfile bundle/
+          git rev-parse HEAD > bundle/source-sha.txt
+      - uses: actions/upload-artifact@v6
+        with:
+          name: service-${{ matrix.servicio }}
+          path: source/bundle/
+  deploy:
+    needs: build-test
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/feature/ev3'
+    concurrency: recetaya-inventario-deploy
+    timeout-minutes: 45
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      S3_BUCKET: ${{ vars.S3_BUCKET }}
+      MANAGER: ${{ vars.EC2_INSTANCE_ID }}
+      WORKER: i-064b09ae076a86b02
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
+        with:
+          path: artifacts
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Desplegar y verificar servicios uno a uno
+        run: bash scripts/deploy-servicios.sh
