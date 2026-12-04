@@ -37,7 +37,9 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: microservicio-java
-          path: app.jar
+          path: |
+            app.jar
+            Dockerfile
 
   deploy:
     needs: build-test
@@ -152,6 +154,7 @@ jobs:
       - name: Publicar JAR en S3
         run: |
           aws s3 cp app.jar "s3://$S3_BUCKET/releases/$GITHUB_SHA.jar"
+          aws s3 cp Dockerfile "s3://$S3_BUCKET/releases/$GITHUB_SHA.Dockerfile"
 
       - name: Desplegar en Docker Swarm mediante SSM
         shell: bash
@@ -181,10 +184,19 @@ jobs:
             "$WORKDIR/app.jar" \
             --region us-east-1
 
-          printf 'FROM recetaya-inventario:ev3\nCOPY app.jar /app/app.jar\nLABEL org.opencontainers.image.revision="%s"\n' \
-            "$SHA" > "$WORKDIR/Dockerfile"
+          mkdir -p "$WORKDIR/target"
 
-          docker build --pull=false -t "$IMAGE" "$WORKDIR"
+          mv "$WORKDIR/app.jar" "$WORKDIR/target/recetayainventario-0.0.1-SNAPSHOT.jar"
+
+          aws s3 cp "s3://$BUCKET/releases/$SHA.Dockerfile" "$WORKDIR/Dockerfile" --region us-east-1
+
+          docker build --pull=false --label "org.opencontainers.image.revision=$SHA" -t "$IMAGE" "$WORKDIR"
+
+          USER_CONFIG=$(docker image inspect "$IMAGE" --format '{{.Config.User}}')
+
+          test "$USER_CONFIG" = "10001:10001"
+
+          echo "Usuario no root verificado: $USER_CONFIG"
 
           EXPECTED_ID=$(docker image inspect "$IMAGE" --format '{{.Id}}')
 
