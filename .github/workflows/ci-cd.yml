@@ -74,7 +74,15 @@ jobs:
 
           echo "Verificando almacenamiento S3"
 
-          aws s3api head-bucket --bucket "$S3_BUCKET"
+          if RESULTADO=$(aws s3api head-bucket --bucket "$S3_BUCKET" 2>&1); then
+            echo "Bucket S3 existente"
+          elif [[ "$RESULTADO" == *"(404)"* || "$RESULTADO" == *"Not Found"* ]]; then
+            aws s3api create-bucket --bucket "$S3_BUCKET" --region us-east-1
+            aws s3api wait bucket-exists --bucket "$S3_BUCKET"
+          else
+            echo "$RESULTADO" >&2
+            exit 1
+          fi
 
           aws s3api put-public-access-block \
             --bucket "$S3_BUCKET" \
@@ -173,6 +181,16 @@ jobs:
 
           WORKDIR=$(mktemp -d)
           trap 'rm -rf "$WORKDIR"' EXIT
+
+          echo "Configurando bases de datos MySQL"
+
+          MYSQL_CID=$(docker ps -q --filter "label=com.docker.swarm.service.name=recetaya_mysql" | head -n 1)
+
+          test -n "$MYSQL_CID"
+
+          docker exec -i "$MYSQL_CID" bash -s < /home/ec2-user/RecetaYa-EV3/recetayaapigateway/mysql/init.sh
+
+          echo "Bases de datos configuradas correctamente"
 
           OLD_IMAGE=$(docker service inspect "$SERVICE" \
             --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}')
