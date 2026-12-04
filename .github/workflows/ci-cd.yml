@@ -303,3 +303,11 @@ jobs:
             --output json
 
           test "$STATUS" = "Success"
+
+      - name: Obtener scripts de infraestructura
+        uses: actions/checkout@v5
+        with:
+          path: infraestructura
+
+      - name: Configurar Lambda y API Gateway
+        run: python3 infraestructura/scripts/configurar-serverless.py
