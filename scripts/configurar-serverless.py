@@ -1,5 +1,4 @@
 
-# Configuracion automatizada de red - EFT
 
 VPC = "vpc-0ae16fef78905bb0d"
 SG_EC2 = "sg-0169d9a1608fddbe0"
