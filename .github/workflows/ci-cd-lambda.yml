@@ -1,0 +1,117 @@
+
+name: CI-CD RecetaYa Lambda
+
+on:
+  push:
+    branches: [feature/ev3]
+    paths:
+      - '.github/workflows/ci-cd-lambda.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-lambda:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Obtener codigo fuente Lambda
+        run: git clone --depth 1 --branch feature/ev3 https://github.com/CatrinaMedina/recetayalambda.git source
+
+      - name: Configurar Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Compilar y empaquetar Lambda
+        working-directory: source
+        run: mvn -B clean verify
+
+      - name: Preparar y verificar artefacto
+        working-directory: source
+        run: |
+          set -euo pipefail
+          mkdir -p bundle
+          cp target/lambda-reserva-1.0.0.jar bundle/
+          git rev-parse HEAD > bundle/source-sha.txt
+          jar tf bundle/lambda-reserva-1.0.0.jar > jar-contents.txt
+          grep -Fx 'com/java/lambda/ReservaHandler.class' jar-contents.txt
+          echo "Commit Lambda:"
+          cat bundle/source-sha.txt
+          echo "Artefacto Lambda verificado"
+
+      - name: Publicar artefacto Lambda
+        uses: actions/upload-artifact@v6
+        with:
+          name: lambda-reserva
+          path: source/bundle/
+          if-no-files-found: error
+
+  deploy-lambda:
+    needs: build-lambda
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/feature/ev3'
+    concurrency: recetaya-inventario-deploy
+    timeout-minutes: 15
+
+    steps:
+      - name: Descargar artefacto Lambda
+        uses: actions/download-artifact@v7
+        with:
+          name: lambda-reserva
+          path: bundle
+
+      - name: Configurar credenciales AWS
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Desplegar codigo Lambda en AWS
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          aws lambda wait function-updated \
+            --function-name recetaya-reserva
+
+          aws lambda update-function-code \
+            --function-name recetaya-reserva \
+            --zip-file fileb://bundle/lambda-reserva-1.0.0.jar \
+            --query '{FunctionName:FunctionName,LastUpdateStatus:LastUpdateStatus,CodeSha256:CodeSha256}' \
+            --output json
+
+          aws lambda wait function-updated \
+            --function-name recetaya-reserva
+
+      - name: Verificar despliegue Lambda
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          CONFIG=$(aws lambda get-function-configuration \
+            --function-name recetaya-reserva \
+            --query '{Funcion:FunctionName,Estado:State,Actualizacion:LastUpdateStatus,Runtime:Runtime,Handler:Handler,Hash:CodeSha256}' \
+            --output json)
+
+          echo "$CONFIG"
+
+          EXPECTED=$(openssl dgst -sha256 -binary \
+            bundle/lambda-reserva-1.0.0.jar | openssl base64 -A)
+
+          ACTUAL=$(echo "$CONFIG" | jq -r '.Hash')
+
+          test "$EXPECTED" = "$ACTUAL"
+          test "$(echo "$CONFIG" | jq -r '.Estado')" = "Active"
+          test "$(echo "$CONFIG" | jq -r '.Actualizacion')" = "Successful"
+          test "$(echo "$CONFIG" | jq -r '.Runtime')" = "java17"
+          test "$(echo "$CONFIG" | jq -r '.Handler')" = "com.java.lambda.ReservaHandler::handleRequest"
+
+          echo "Commit desplegado:"
+          cat bundle/source-sha.txt
+          echo "Integridad del artefacto verificada"
+          echo "Despliegue Lambda exitoso"
