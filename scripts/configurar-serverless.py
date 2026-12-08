@@ -1,24 +1,21 @@
-        permiso = [{
-            "IpProtocol": protocolo,
-            "FromPort": puerto,
-            "ToPort": puerto,
-            "UserIdGroupPairs": [{
-                "GroupId": origen,
-                "Description": descripcion
-            }]
-        }]
+import json
+import subprocess
+import time
 
-        aws(
-            "ec2", "authorize-security-group-ingress",
-            "--group-id", SG_EC2,
-            "--ip-permissions", json.dumps(permiso)
-        )
+REGION = "us-east-1"
+API = "y7taf2ppp4"
+QUEUE = "arn:aws:sqs:us-east-1:257513036260:recetaya-reservas"
+PROXY = "arn:aws:lambda:us-east-1:257513036260:function:recetaya-api-proxy"
 
-        print("Regla creada:", descripcion)
+def aws(*args):
+    result = subprocess.run(
+        ["aws", *args, "--region", REGION, "--output", "json", "--no-cli-pager"],
+        capture_output=True, text=True
+    )
+    if result.returncode:
+        raise SystemExit(result.stderr)
+    return json.loads(result.stdout) if result.stdout.strip() else {}
 
-print("Configuracion de red AWS verificada correctamente")
-
-# Configuracion serverless existente
 for name, memory, timeout in [
     ("recetaya-reserva", 512, 60),
     ("recetaya-api-proxy", 128, 30)
@@ -100,3 +97,71 @@ else:
     raise SystemExit("No se confirmo la habilitacion del trigger")
 
 print("Configuracion serverless finalizada")
+
+
+
+VPC = "vpc-0ae16fef78905bb0d"
+SG_EC2 = "sg-0169d9a1608fddbe0"
+SG_RESERVA = "sg-0a71ac7c95cdcea9b"
+SG_PROXY = "sg-0f6e61e35fe74f640"
+
+grupos = aws(
+    "ec2", "describe-security-groups",
+    "--group-ids", SG_EC2, SG_RESERVA, SG_PROXY
+)["SecurityGroups"]
+
+if len(grupos) != 3 or any(
+    grupo["VpcId"] != VPC for grupo in grupos
+):
+    raise SystemExit("Configuracion VPC inesperada")
+
+reglas = [
+    ("tcp", 2377, SG_EC2, "Administracion Swarm"),
+    ("tcp", 7946, SG_EC2, "Comunicacion Swarm TCP"),
+    ("udp", 7946, SG_EC2, "Comunicacion Swarm UDP"),
+    ("udp", 4789, SG_EC2, "Red Overlay Swarm"),
+    ("tcp", 8080, SG_PROXY, "API Gateway privado"),
+    ("tcp", 8082, SG_RESERVA, "Recetas Lambda"),
+    ("tcp", 8083, SG_RESERVA, "Inventario Lambda")
+]
+
+for protocolo, puerto, origen, descripcion in reglas:
+
+    existentes = aws(
+        "ec2", "describe-security-group-rules",
+        "--filters", "Name=group-id,Values=" + SG_EC2
+    )["SecurityGroupRules"]
+
+    encontrada = any(
+        not regla["IsEgress"]
+        and regla["IpProtocol"] == protocolo
+        and regla.get("FromPort") == puerto
+        and regla.get("ToPort") == puerto
+        and regla.get("ReferencedGroupInfo", {}).get(
+            "GroupId"
+        ) == origen
+        for regla in existentes
+    )
+
+    if encontrada:
+        print("Regla existente:", descripcion)
+    else:
+        permiso = [{
+            "IpProtocol": protocolo,
+            "FromPort": puerto,
+            "ToPort": puerto,
+            "UserIdGroupPairs": [{
+                "GroupId": origen,
+                "Description": descripcion
+            }]
+        }]
+
+        aws(
+            "ec2", "authorize-security-group-ingress",
+            "--group-id", SG_EC2,
+            "--ip-permissions", json.dumps(permiso)
+        )
+
+        print("Regla creada:", descripcion)
+
+print("Configuracion de red AWS verificada correctamente")
